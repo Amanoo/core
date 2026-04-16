@@ -39,7 +39,7 @@ async def async_setup_entry(
     config_entry: MatterConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up Matter switches from Config Entry."""
+    """Set up Matter event entities from Config Entry."""
     matter = config_entry.runtime_data.adapter
     matter.register_platform_handler(Platform.EVENT, async_add_entities)
 

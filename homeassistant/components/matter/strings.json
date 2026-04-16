@@ -721,6 +721,10 @@
     }
   },
   "issues": {
+    "deprecated_entity": {
+      "description": "The entity `{entity}` is deprecated and will be removed in Home Assistant {breaks_in_ha_version}. It has been replaced by a new entity on the `{new_platform}` platform. Please update `{info}` to use the new entity.",
+      "title": "Deprecated Matter event entity"
+    },
     "ipv6_disabled": {
       "description": "Matter relies on IPv6 to communicate with some devices, but IPv6 is disabled on all of your connected network interfaces. Locally connected Wi-Fi and Ethernet devices may still work, but features such as using an external Thread border router need IPv6 enabled. Select \"Learn more\" to open the network settings.",
       "title": "IPv6 is disabled but required by Matter"
