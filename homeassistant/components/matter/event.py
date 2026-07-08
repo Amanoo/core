@@ -115,18 +115,22 @@ class MatterEventEntity(MatterEntity, EventEntity):
         data: MatterNodeEvent,
     ) -> None:
         """Call on NodeEvent."""
-        if data.endpoint_id != self._endpoint.endpoint_id:
+        if (
+            data.endpoint_id != self._endpoint.endpoint_id
+            or data.cluster_id != clusters.Switch.id
+        ):
             return
         if data.event_id == clusters.Switch.Events.MultiPressComplete.event_id:
             # multi press event
             presses = (data.data or {}).get("totalNumberOfPressesCounted", 1)
             event_type = f"multi_press_{presses}"
         else:
-            event_type = EVENT_TYPES_MAP[data.event_id]
+            event_type = EVENT_TYPES_MAP.get(data.event_id)
 
-        if event_type not in self.event_types:
-            # this should not happen, but guard for bad things
-            # some remotes send events that they do not report as supported (sigh...)
+        if event_type is None or event_type not in self.event_types:
+            # guard against unknown events and events the switch does not
+            # advertise (some remotes send events that they do not report
+            # as supported)
             return
 
         # pass the rest of the data as-is (such as the advanced Position data)
