@@ -7,15 +7,21 @@ from chip.clusters import Objects as clusters
 from matter_server.client.models import device_types
 from matter_server.common.models import EventType, MatterNodeEvent
 
+from homeassistant.components.automation import automations_with_entity
 from homeassistant.components.event import (
     EventDeviceClass,
     EventEntity,
     EventEntityDescription,
 )
+from homeassistant.components.script import scripts_with_entity
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.issue_registry import IssueSeverity, async_create_issue
 
+from .const import DOMAIN
 from .entity import MatterEntity, MatterEntityDescription
 from .helpers import MatterConfigEntry
 from .models import MatterDiscoverySchema
@@ -41,12 +47,88 @@ async def async_setup_entry(
 ) -> None:
     """Set up Matter event entities from Config Entry."""
     matter = config_entry.runtime_data.adapter
-    matter.register_platform_handler(Platform.EVENT, async_add_entities)
+
+    @callback
+    def async_add_entities_filtered(
+        entities: list[Entity],
+        update_before_add: bool = False,
+    ) -> None:
+        async_add_entities(
+            [
+                entity
+                for entity in entities
+                if async_check_create_deprecated(hass, entity)
+            ],
+            update_before_add,
+        )
+
+    matter.register_platform_handler(Platform.EVENT, async_add_entities_filtered)
+
+
+@dataclass(frozen=True, kw_only=True)
+class DeprecatedInfo:
+    """Deprecation info for a deprecated entity description."""
+
+    new_platform: Platform
+    breaks_in_ha_version: str
 
 
 @dataclass(frozen=True, kw_only=True)
 class MatterEventEntityDescription(EventEntityDescription, MatterEntityDescription):
     """Describe Matter Event entities."""
+
+    deprecated_info: DeprecatedInfo | None = None
+
+
+@callback
+def async_check_create_deprecated(hass: HomeAssistant, entity: Entity) -> bool:
+    """Return True if the entity should be created.
+
+    Entities without deprecated_info are always created. A deprecated
+    entity is only created when it already exists in the entity registry,
+    so existing installs keep working while new installs only get the
+    replacement entity. Disabled registry entries are removed. Repair
+    issues are created for automations and scripts that still reference
+    the deprecated entity.
+    """
+    entity_description = entity.entity_description
+    deprecated_info = getattr(entity_description, "deprecated_info", None)
+    if deprecated_info is None:
+        return True
+
+    ent_reg = er.async_get(hass)
+    entity_id = ent_reg.async_get_entity_id(
+        Platform.EVENT, DOMAIN, entity.unique_id or ""
+    )
+    if entity_id is None:
+        return False
+    entity_entry = ent_reg.async_get(entity_id)
+    if entity_entry is None:
+        return False
+    if entity_entry.disabled:
+        ent_reg.async_remove(entity_id)
+        return False
+
+    for item in automations_with_entity(hass, entity_id) + scripts_with_entity(
+        hass, entity_id
+    ):
+        async_create_issue(
+            hass,
+            DOMAIN,
+            f"deprecated_entity_{entity_id}_{item}",
+            breaks_in_ha_version=deprecated_info.breaks_in_ha_version,
+            is_fixable=False,
+            is_persistent=False,
+            severity=IssueSeverity.WARNING,
+            translation_key="deprecated_entity",
+            translation_placeholders={
+                "entity": entity_id,
+                "info": item,
+                "platform": str(Platform.EVENT),
+                "new_platform": str(deprecated_info.new_platform),
+            },
+        )
+    return True
 
 
 class MatterEventEntity(MatterEntity, EventEntity):
