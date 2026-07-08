@@ -22,7 +22,7 @@ from .models import MatterDiscoverySchema
 
 SwitchFeature = clusters.Switch.Bitmaps.Feature
 
-EVENT_TYPES_MAP = {
+LEGACY_EVENT_TYPES_MAP = {
     # mapping from raw event id's to translation keys
     0: "switch_latched",  # clusters.Switch.Events.SwitchLatched
     1: "initial_press",  # clusters.Switch.Events.InitialPress
@@ -125,7 +125,7 @@ class MatterEventEntity(MatterEntity, EventEntity):
             presses = (data.data or {}).get("totalNumberOfPressesCounted", 1)
             event_type = f"multi_press_{presses}"
         else:
-            event_type = EVENT_TYPES_MAP.get(data.event_id)
+            event_type = LEGACY_EVENT_TYPES_MAP.get(data.event_id)
 
         if event_type is None or event_type not in self.event_types:
             # guard against unknown events and events the switch does not
