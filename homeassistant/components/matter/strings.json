@@ -182,6 +182,8 @@
             "state": {
               "initial_press": "Pressed",
               "long_press": "Held down",
+              "long_press_end": "Released after being held down",
+              "long_press_start": "Held down",
               "long_release": "Released after being held down",
               "multi_press_1": "Pressed once",
               "multi_press_2": "Pressed twice",
@@ -191,6 +193,10 @@
               "multi_press_6": "Pressed 6 times",
               "multi_press_7": "Pressed 7 times",
               "multi_press_8": "Pressed 8 times",
+              "multi_press_end": "Multiple presses finished",
+              "multi_press_ongoing": "Multiple presses in progress",
+              "press_end": "Released after being pressed",
+              "press_start": "Pressed",
               "short_release": "Released after being pressed",
               "switch_latched": "Switch latched"
             }

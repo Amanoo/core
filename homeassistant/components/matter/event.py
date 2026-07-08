@@ -28,6 +28,13 @@ from .models import MatterDiscoverySchema
 
 SwitchFeature = clusters.Switch.Bitmaps.Feature
 
+# MatterEventEntity is deprecated in favor of MatterButtonEventEntity, which
+# uses the standardized button event types from architecture discussion
+# https://github.com/home-assistant/architecture/discussions/1377.
+# The deprecated entity is only created for existing installs; see
+# async_check_create_deprecated.
+DEPRECATED_BREAKS_IN_HA_VERSION = "2026.11.0"
+
 LEGACY_EVENT_TYPES_MAP = {
     # mapping from raw event id's to translation keys
     0: "switch_latched",  # clusters.Switch.Events.SwitchLatched
@@ -38,6 +45,20 @@ LEGACY_EVENT_TYPES_MAP = {
     5: "multi_press_ongoing",  # clusters.Switch.Events.MultiPressOngoing
     6: "multi_press_complete",  # clusters.Switch.Events.MultiPressComplete
 }
+
+STANDARD_EVENT_TYPES_MAP = {
+    # mapping from raw event id's to the standardized button event types
+    # from architecture discussion #1377
+    0: "switch_latched",  # clusters.Switch.Events.SwitchLatched
+    1: "press_start",  # clusters.Switch.Events.InitialPress
+    2: "long_press_start",  # clusters.Switch.Events.LongPress
+    3: "press_end",  # clusters.Switch.Events.ShortRelease
+    4: "long_press_end",  # clusters.Switch.Events.LongRelease
+    5: "multi_press_ongoing",  # clusters.Switch.Events.MultiPressOngoing
+    6: "multi_press_end",  # clusters.Switch.Events.MultiPressComplete
+}
+
+ATTR_MULTI_PRESS_COUNT = "multi_press_count"
 
 
 async def async_setup_entry(
@@ -132,7 +153,11 @@ def async_check_create_deprecated(hass: HomeAssistant, entity: Entity) -> bool:
 
 
 class MatterEventEntity(MatterEntity, EventEntity):
-    """Representation of a Matter Event entity."""
+    """Representation of a Matter Event entity (deprecated).
+
+    Deprecated in favor of MatterButtonEventEntity; only created for
+    existing installs, to be removed in DEPRECATED_BREAKS_IN_HA_VERSION.
+    """
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         """Initialize the entity."""
@@ -220,6 +245,76 @@ class MatterEventEntity(MatterEntity, EventEntity):
         self.async_write_ha_state()
 
 
+class MatterButtonEventEntity(MatterEventEntity):
+    """Matter button event entity with standardized event types.
+
+    Uses the standardized button event types from architecture discussion
+    #1377 and passes multi press events through while the presses are
+    happening, carrying the press count as multi_press_count. This allows
+    reacting live to rotary-style devices (e.g. the IKEA BILRESA scroll
+    wheel) that report rotation as an accumulating multi press.
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Initialize the entity."""
+        super().__init__(*args, **kwargs)
+        # fill the event types based on the features the switch supports.
+        # The spec is stricter about which feature combinations a device
+        # may support; advertising a superset does no harm.
+        event_types: list[str] = []
+        feature_map = int(
+            self.get_matter_attribute_value(clusters.Switch.Attributes.FeatureMap)
+        )
+        if feature_map & SwitchFeature.kLatchingSwitch:
+            event_types.append("switch_latched")
+        if feature_map & SwitchFeature.kMomentarySwitch:
+            event_types.append("press_start")
+        if feature_map & SwitchFeature.kMomentarySwitchRelease:
+            event_types.append("press_end")
+        if feature_map & SwitchFeature.kMomentarySwitchLongPress:
+            event_types.append("long_press_start")
+            event_types.append("long_press_end")
+        if feature_map & SwitchFeature.kMomentarySwitchMultiPress:
+            event_types.append("multi_press_ongoing")
+            event_types.append("multi_press_end")
+        self._attr_event_types = event_types
+
+    @callback
+    @override
+    def _on_matter_node_event(
+        self,
+        event: EventType,
+        data: MatterNodeEvent,
+    ) -> None:
+        """Call on NodeEvent."""
+        if (
+            data.endpoint_id != self._endpoint.endpoint_id
+            or data.cluster_id != clusters.Switch.id
+        ):
+            return
+        event_type = STANDARD_EVENT_TYPES_MAP.get(data.event_id)
+        if event_type is None or event_type not in self.event_types:
+            # guard against unknown events and events the switch does not
+            # advertise (some remotes send events that they do not report
+            # as supported)
+            return
+
+        # copy the event payload before enriching it: it is shared with
+        # other subscribers
+        event_data: dict[str, Any] = dict(data.data) if data.data else {}
+        if data.event_id == clusters.Switch.Events.MultiPressOngoing.event_id:
+            event_data[ATTR_MULTI_PRESS_COUNT] = event_data.get(
+                "currentNumberOfPressesCounted", 1
+            )
+        elif data.event_id == clusters.Switch.Events.MultiPressComplete.event_id:
+            event_data[ATTR_MULTI_PRESS_COUNT] = event_data.get(
+                "totalNumberOfPressesCounted", 1
+            )
+
+        self._trigger_event(event_type, event_data)
+        self.async_write_ha_state()
+
+
 # Discovery schema(s) to map Matter Attributes to HA entities
 DISCOVERY_SCHEMAS = [
     MatterDiscoverySchema(
@@ -228,6 +323,10 @@ DISCOVERY_SCHEMAS = [
             key="GenericSwitch",
             device_class=EventDeviceClass.BUTTON,
             translation_key="button",
+            deprecated_info=DeprecatedInfo(
+                new_platform=Platform.EVENT,
+                breaks_in_ha_version=DEPRECATED_BREAKS_IN_HA_VERSION,
+            ),
         ),
         entity_class=MatterEventEntity,
         required_attributes=(
@@ -243,5 +342,27 @@ DISCOVERY_SCHEMAS = [
             clusters.FixedLabel.Attributes.LabelList,
         ),
         allow_multi=True,  # also used for sensor (current position) entity
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.EVENT,
+        entity_description=MatterEventEntityDescription(
+            key="GenericSwitchButton",
+            device_class=EventDeviceClass.BUTTON,
+            translation_key="button",
+        ),
+        entity_class=MatterButtonEventEntity,
+        required_attributes=(
+            clusters.Switch.Attributes.CurrentPosition,
+            clusters.Switch.Attributes.FeatureMap,
+        ),
+        device_type=(
+            device_types.Doorbell,
+            device_types.GenericSwitch,
+        ),
+        optional_attributes=(
+            clusters.Switch.Attributes.NumberOfPositions,
+            clusters.FixedLabel.Attributes.LabelList,
+        ),
+        allow_multi=True,
     ),
 ]
